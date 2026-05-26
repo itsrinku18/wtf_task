@@ -3,21 +3,38 @@
 const path = require('path');
 const express = require('express');
 const cors = require('cors');
-const jwt = require('jsonwebtoken');
-const { v4: uuidv4 } = require('uuid');
+const { RtcTokenBuilder, RtcRole } = require('agora-access-token');
 
 require('dotenv').config({ path: path.join(__dirname, '.env') });
 
-const HMS_APP_ACCESS_KEY = process.env.HMS_APP_ACCESS_KEY;
-const HMS_APP_SECRET = process.env.HMS_APP_SECRET;
+const AGORA_APP_ID = process.env.AGORA_APP_ID;
+const AGORA_APP_CERTIFICATE = process.env.AGORA_APP_CERTIFICATE;
 const PORT = Number(process.env.PORT) || 3000;
 const TOKEN_TTL_SECONDS = 24 * 60 * 60;
 
-if (!HMS_APP_ACCESS_KEY || !HMS_APP_SECRET) {
+if (!AGORA_APP_ID || !AGORA_APP_CERTIFICATE) {
   console.error(
-    'Missing HMS_APP_ACCESS_KEY or HMS_APP_SECRET. Copy .env.example to .env and set values.',
+    'Missing AGORA_APP_ID or AGORA_APP_CERTIFICATE. Copy .env.example to .env and set values.',
   );
   process.exit(1);
+}
+
+/** Stable Agora UID from app user id (must match shared/lib/call/agora_uid.dart). */
+function uidFromUserId(userId) {
+  let hash = 0;
+  for (let i = 0; i < userId.length; i += 1) {
+    hash = (hash * 31 + userId.charCodeAt(i)) | 0;
+  }
+  const uid = Math.abs(hash) % 2147483647;
+  return uid === 0 ? 1 : uid;
+}
+
+function rtcRoleForAppRole(role) {
+  const normalized = String(role).toLowerCase();
+  if (normalized === 'audience' || normalized === 'subscriber') {
+    return RtcRole.SUBSCRIBER;
+  }
+  return RtcRole.PUBLISHER;
 }
 
 const app = express();
@@ -26,7 +43,7 @@ app.use(cors());
 app.use(express.json());
 
 app.get('/health', (_req, res) => {
-  res.json({ ok: true });
+  res.json({ ok: true, provider: 'agora' });
 });
 
 app.get('/token', (req, res) => {
@@ -40,30 +57,31 @@ app.get('/token', (req, res) => {
     });
   }
 
+  const channelName = String(roomId);
+  const uid = uidFromUserId(String(userId));
+  const rtcRole = rtcRoleForAppRole(role);
   const now = Math.floor(Date.now() / 1000);
-
-  const payload = {
-    access_key: HMS_APP_ACCESS_KEY,
-    type: 'app',
-    version: 2,
-    room_id: String(roomId),
-    user_id: String(userId),
-    role: String(role),
-    iat: now,
-    exp: now + TOKEN_TTL_SECONDS,
-    jti: uuidv4(),
-  };
+  const privilegeExpiredTs = now + TOKEN_TTL_SECONDS;
 
   try {
-    const token = jwt.sign(payload, HMS_APP_SECRET, { algorithm: 'HS256' });
+    const token = RtcTokenBuilder.buildTokenWithUid(
+      AGORA_APP_ID,
+      AGORA_APP_CERTIFICATE,
+      channelName,
+      uid,
+      rtcRole,
+      privilegeExpiredTs,
+    );
 
     return res.json({
       token,
-      roomId: String(roomId),
+      roomId: channelName,
       userId: String(userId),
+      uid,
+      appId: AGORA_APP_ID,
     });
   } catch (err) {
-    console.error('[token] sign failed', err);
+    console.error('[token] build failed', err);
     return res.status(500).json({ error: 'Failed to generate token' });
   }
 });
@@ -73,8 +91,8 @@ app.use((_req, res) => {
 });
 
 const server = app.listen(PORT, () => {
-  console.log(`100ms token server listening on http://localhost:${PORT}`);
-  console.log('GET /token?userId=<id>&roomId=<id>&role=<role>');
+  console.log(`Agora token server listening on http://localhost:${PORT}`);
+  console.log('GET /token?userId=<id>&roomId=<channel>&role=<role>');
 });
 
 server.on('error', (err) => {

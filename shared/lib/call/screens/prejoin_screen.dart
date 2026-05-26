@@ -1,13 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:hmssdk_flutter/hmssdk_flutter.dart';
 import 'package:permission_handler/permission_handler.dart';
 import '../../utils/app_colors.dart';
 import '../../utils/app_text_styles.dart';
 import '../../utils/app_theme.dart';
 import '../call_notifier.dart';
 import '../call_route_args.dart';
+import '../widgets/agora_video_view.dart';
 
 class PreJoinScreen extends ConsumerStatefulWidget {
   const PreJoinScreen({super.key, required this.args});
@@ -151,11 +151,11 @@ class _PreJoinScreenState extends ConsumerState<PreJoinScreen> {
                       borderRadius: BorderRadius.circular(12),
                       child: ColoredBox(
                         color: AppColors.grey900,
-                        child: call.previewTrack != null
-                            ? HMSVideoView(
-                                track: call.previewTrack!,
-                                setMirror: true,
-                                scaleType: ScaleType.SCALE_ASPECT_FILL,
+                        child: call.isPreviewReady
+                            ? const AgoraRtcVideoView(
+                                uid: 0,
+                                isLocalPreview: true,
+                                mirror: true,
                               )
                             : const Center(
                                 child: Icon(

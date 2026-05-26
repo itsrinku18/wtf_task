@@ -1,6 +1,6 @@
 # WTF Flutter — Guru & Trainer Apps
 
-Monorepo for two Flutter clients (**Guru** and **Trainer**) that share a common package and connect to live sessions through [100ms](https://www.100ms.live/). A small Node.js **token server** mints short-lived HMS auth tokens so app secrets never ship in mobile binaries.
+Monorepo for two Flutter clients (**Guru** and **Trainer**) that share a common package and connect to live sessions through [Agora](https://www.agora.io/). A small Node.js **token server** mints short-lived RTC tokens so the App Certificate never ships in mobile binaries.
 
 ## Repository layout
 
@@ -9,14 +9,14 @@ Monorepo for two Flutter clients (**Guru** and **Trainer**) that share a common 
 | `guru_app/` | Flutter app for the guru (host) role |
 | `trainer_app/` | Flutter app for the trainer (participant) role |
 | `shared/` | Shared models, services, widgets, and utilities |
-| `token_server/` | Node.js service that issues 100ms management/auth tokens |
+| `token_server/` | Node.js service that issues Agora RTC tokens |
 
 ## Prerequisites
 
 - **Flutter** SDK ≥ 3.7 (Dart `^3.7.0`)
 - **Android Studio** or **Xcode** for device emulators / physical builds
 - **Node.js** ≥ 18 and **npm** (for `token_server`)
-- A [100ms](https://www.100ms.live/) project with **App Access Key** and **App Secret**
+- An [Agora](https://console.agora.io/) project with **App ID** and **App Certificate**
 
 Verify tooling:
 
@@ -40,21 +40,22 @@ cd token_server && npm install && cd ..
 
 ### Environment variables (token server)
 
-Copy the example env file at the repo root and fill in your 100ms credentials:
+Copy the example env file in `token_server/` and fill in your Agora credentials from [console.agora.io](https://console.agora.io/):
 
 ```bash
+cd token_server
 cp .env.example .env
 ```
 
-Edit `.env`:
+Edit `token_server/.env`:
 
 ```env
-HMS_APP_ACCESS_KEY=<your-100ms-app-access-key>
-HMS_APP_SECRET=<your-100ms-app-secret>
+AGORA_APP_ID=<your-agora-app-id>
+AGORA_APP_CERTIFICATE=<your-agora-primary-certificate>
 PORT=3000
 ```
 
-The token server reads these values at startup. **Never commit `.env`** or embed secrets in Flutter `dart-define` for production keys.
+The token server reads these at startup. **Never commit `.env`** or put the certificate in Flutter code. The public **App ID** is set in each app as `kAgoraAppId` (or `--dart-define=AGORA_APP_ID=...`).
 
 ## Token server
 
@@ -73,7 +74,7 @@ Typical endpoints (implement in `token_server/`):
 | Method | Path | Purpose |
 |--------|------|---------|
 | `GET` | `/health` | Liveness check |
-| `POST` | `/token` | Issue HMS auth token for `room_id`, `user_id`, and `role` |
+| `GET` | `/token` | Issue Agora RTC token (`userId`, `roomId`, `role` query params) |
 
 Point both Flutter apps at this base URL via app configuration (e.g. `--dart-define=TOKEN_SERVER_URL=http://10.0.2.2:3000` on Android emulator).
 

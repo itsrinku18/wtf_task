@@ -1,35 +1,19 @@
 import 'package:equatable/equatable.dart';
-import 'package:hmssdk_flutter/hmssdk_flutter.dart';
 
 /// Participant tile data for in-call UI.
 class CallParticipant extends Equatable {
   const CallParticipant({
-    required this.peerId,
+    required this.agoraUid,
     required this.name,
     required this.isLocal,
-    this.videoTrack,
   });
 
-  final String peerId;
+  final int agoraUid;
   final String name;
   final bool isLocal;
-  final HMSVideoTrack? videoTrack;
-
-  CallParticipant copyWith({
-    String? name,
-    HMSVideoTrack? videoTrack,
-    bool clearVideo = false,
-  }) {
-    return CallParticipant(
-      peerId: peerId,
-      name: name ?? this.name,
-      isLocal: isLocal,
-      videoTrack: clearVideo ? null : (videoTrack ?? this.videoTrack),
-    );
-  }
 
   @override
-  List<Object?> get props => [peerId, name, isLocal, videoTrack];
+  List<Object?> get props => [agoraUid, name, isLocal];
 }
 
 /// Live call state driven by [CallNotifier] and [CallServiceImpl].
@@ -42,12 +26,13 @@ class CallState extends Equatable {
     this.startTime,
     this.durationSec = 0,
     this.isReconnecting = false,
-    this.previewTrack,
+    this.isPreviewReady = false,
     this.errorMessage,
     this.roomId,
     this.userId,
     this.role,
     this.authToken,
+    this.agoraUid,
     this.memberId = 'member-dk',
     this.trainerId = 't1',
   });
@@ -59,12 +44,13 @@ class CallState extends Equatable {
   final DateTime? startTime;
   final int durationSec;
   final bool isReconnecting;
-  final HMSVideoTrack? previewTrack;
+  final bool isPreviewReady;
   final String? errorMessage;
   final String? roomId;
   final String? userId;
   final String? role;
   final String? authToken;
+  final int? agoraUid;
   final String memberId;
   final String trainerId;
 
@@ -78,12 +64,13 @@ class CallState extends Equatable {
     DateTime? startTime,
     int? durationSec,
     bool? isReconnecting,
-    HMSVideoTrack? previewTrack,
+    bool? isPreviewReady,
     String? errorMessage,
     String? roomId,
     String? userId,
     String? role,
     String? authToken,
+    int? agoraUid,
     String? memberId,
     String? trainerId,
     bool clearPreview = false,
@@ -97,12 +84,15 @@ class CallState extends Equatable {
       startTime: startTime ?? this.startTime,
       durationSec: durationSec ?? this.durationSec,
       isReconnecting: isReconnecting ?? this.isReconnecting,
-      previewTrack: clearPreview ? null : (previewTrack ?? this.previewTrack),
+      isPreviewReady: clearPreview
+          ? false
+          : (isPreviewReady ?? this.isPreviewReady),
       errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
       roomId: roomId ?? this.roomId,
       userId: userId ?? this.userId,
       role: role ?? this.role,
       authToken: authToken ?? this.authToken,
+      agoraUid: agoraUid ?? this.agoraUid,
       memberId: memberId ?? this.memberId,
       trainerId: trainerId ?? this.trainerId,
     );
@@ -117,12 +107,13 @@ class CallState extends Equatable {
         startTime,
         durationSec,
         isReconnecting,
-        previewTrack,
+        isPreviewReady,
         errorMessage,
         roomId,
         userId,
         role,
         authToken,
+        agoraUid,
         memberId,
         trainerId,
       ];

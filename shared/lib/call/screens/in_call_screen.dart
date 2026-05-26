@@ -1,11 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:hmssdk_flutter/hmssdk_flutter.dart';
 import '../../utils/app_colors.dart';
 import '../../utils/app_text_styles.dart';
 import '../call_notifier.dart';
 import '../call_route_args.dart';
+import '../widgets/agora_video_view.dart';
 
 class InCallScreen extends ConsumerWidget {
   const InCallScreen({super.key, required this.args});
@@ -17,6 +17,7 @@ class InCallScreen extends ConsumerWidget {
     final call = ref.watch(callNotifierProvider);
     final notifier = ref.read(callNotifierProvider.notifier);
     final participants = call.participants;
+    final channelId = call.roomId;
 
     return Scaffold(
       backgroundColor: AppColors.grey900,
@@ -45,13 +46,16 @@ class InCallScreen extends ConsumerWidget {
                         if (participants.isEmpty) {
                           return const _VideoTile(
                             name: 'Connecting…',
-                            videoTrack: null,
+                            agoraUid: null,
+                            isLocal: false,
                           );
                         }
                         final p = participants[index];
                         return _VideoTile(
                           name: p.name,
-                          videoTrack: p.videoTrack,
+                          agoraUid: p.agoraUid,
+                          isLocal: p.isLocal,
+                          channelId: channelId,
                         );
                       },
                     ),
@@ -105,10 +109,17 @@ class InCallScreen extends ConsumerWidget {
 }
 
 class _VideoTile extends StatelessWidget {
-  const _VideoTile({required this.name, required this.videoTrack});
+  const _VideoTile({
+    required this.name,
+    required this.agoraUid,
+    required this.isLocal,
+    this.channelId,
+  });
 
   final String name;
-  final HMSVideoTrack? videoTrack;
+  final int? agoraUid;
+  final bool isLocal;
+  final String? channelId;
 
   @override
   Widget build(BuildContext context) {
@@ -119,10 +130,12 @@ class _VideoTile extends StatelessWidget {
         children: [
           ColoredBox(
             color: AppColors.grey800,
-            child: videoTrack != null
-                ? HMSVideoView(
-                    track: videoTrack!,
-                    scaleType: ScaleType.SCALE_ASPECT_FILL,
+            child: agoraUid != null
+                ? AgoraRtcVideoView(
+                    uid: agoraUid!,
+                    channelId: channelId,
+                    isLocal: isLocal,
+                    mirror: isLocal,
                   )
                 : const Center(
                     child: Icon(

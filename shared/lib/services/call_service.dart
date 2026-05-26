@@ -1,7 +1,7 @@
 import '../models/call_request.dart';
 import '../models/room_meta.dart';
 
-/// Call scheduling and 100ms room contract.
+/// Call scheduling and Agora channel contract.
 abstract class CallService {
   Stream<List<CallRequest>> watchCallRequestsForMember(String memberId);
 

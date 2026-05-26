@@ -10,7 +10,14 @@ void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Hive.initFlutter();
   registerSharedHiveAdapters();
-  runApp(const ProviderScope(child: GuruApp()));
+  runApp(
+    ProviderScope(
+      overrides: [
+        agoraAppIdProvider.overrideWithValue(kAgoraAppId),
+      ],
+      child: const GuruApp(),
+    ),
+  );
 }
 
 class GuruApp extends ConsumerWidget {

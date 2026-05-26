@@ -16,22 +16,28 @@ class TokenResponse {
     required this.token,
     required this.roomId,
     required this.userId,
+    required this.uid,
+    this.appId,
   });
 
   final String token;
   final String roomId;
   final String userId;
+  final int uid;
+  final String? appId;
 
   factory TokenResponse.fromJson(Map<String, dynamic> json) {
     return TokenResponse(
       token: json['token'] as String,
       roomId: json['roomId'] as String,
       userId: json['userId'] as String,
+      uid: (json['uid'] as num).toInt(),
+      appId: json['appId'] as String?,
     );
   }
 }
 
-Future<TokenResponse> fetchHmsToken({
+Future<TokenResponse> fetchAgoraToken({
   required String userId,
   required String roomId,
   required String role,
@@ -57,3 +63,17 @@ Future<TokenResponse> fetchHmsToken({
     jsonDecode(response.body) as Map<String, dynamic>,
   );
 }
+
+/// @deprecated Use [fetchAgoraToken].
+Future<TokenResponse> fetchHmsToken({
+  required String userId,
+  required String roomId,
+  required String role,
+  String? baseUrl,
+}) =>
+    fetchAgoraToken(
+      userId: userId,
+      roomId: roomId,
+      role: role,
+      baseUrl: baseUrl,
+    );

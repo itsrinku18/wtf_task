@@ -1,27 +1,35 @@
 import 'dart:async';
 
-import 'package:hmssdk_flutter/hmssdk_flutter.dart';
+import 'package:agora_rtc_engine/agora_rtc_engine.dart';
 import 'package:uuid/uuid.dart';
 
+import '../call/agora_uid.dart';
 import '../call/call_state.dart';
 import '../models/session_log.dart';
 import 'session_log_storage.dart';
 
 typedef CallStateCallback = void Function(CallState state);
 
-/// 100ms RTC wrapper implementing [HMSUpdateListener].
-class CallServiceImpl implements HMSUpdateListener, HMSPreviewListener {
-  CallServiceImpl();
+/// Agora RTC wrapper for Guru and Trainer apps.
+class CallServiceImpl {
+  CallServiceImpl({required String appId}) : _appId = appId;
 
-  final HMSSDK _hmsSdk = HMSSDK();
+  final String _appId;
   final _uuid = const Uuid();
-  bool _sdkBuilt = false;
+
+  RtcEngine? _engine;
+  bool _engineReady = false;
+  bool _inChannel = false;
+  bool _previewActive = false;
+  final Set<int> _remoteUids = {};
 
   CallState _state = CallState.initial();
   CallStateCallback? onStateChanged;
 
   DateTime? _startTime;
   DateTime? _endTime;
+
+  RtcEngine? get engine => _engine;
   CallState get state => _state;
 
   void _emit(CallState next) {
@@ -29,13 +37,94 @@ class CallServiceImpl implements HMSUpdateListener, HMSPreviewListener {
     onStateChanged?.call(_state);
   }
 
-  Future<void> _ensureSdk() async {
-    if (!_sdkBuilt) {
-      await _hmsSdk.build();
-      _hmsSdk.addUpdateListener(listener: this);
-      _hmsSdk.addPreviewListener(listener: this);
-      _sdkBuilt = true;
+  Future<RtcEngine> _ensureEngine() async {
+    if (_engine != null && _engineReady) {
+      return _engine!;
     }
+
+    final engine = createAgoraRtcEngine();
+    await engine.initialize(
+      RtcEngineContext(
+        appId: _appId,
+        channelProfile: ChannelProfileType.channelProfileCommunication,
+      ),
+    );
+
+    engine.registerEventHandler(
+      RtcEngineEventHandler(
+        onJoinChannelSuccess: (connection, elapsed) {
+          _inChannel = true;
+          _startTime = DateTime.now();
+          _endTime = null;
+          _syncParticipants();
+          _emit(
+            _state.copyWith(
+              isConnected: true,
+              isReconnecting: false,
+              startTime: _startTime,
+              durationSec: 0,
+            ),
+          );
+        },
+        onUserJoined: (connection, remoteUid, elapsed) {
+          _remoteUids.add(remoteUid);
+          _syncParticipants();
+        },
+        onUserOffline: (connection, remoteUid, reason) {
+          _remoteUids.remove(remoteUid);
+          _syncParticipants();
+        },
+        onLeaveChannel: (connection, stats) {
+          _inChannel = false;
+          _remoteUids.clear();
+          _emit(
+            _state.copyWith(
+              isConnected: false,
+              isReconnecting: false,
+              participants: const [],
+            ),
+          );
+        },
+        onError: (err, msg) {
+          _emit(_state.copyWith(errorMessage: msg));
+        },
+        onConnectionStateChanged: (connection, state, reason) {
+          if (state == ConnectionStateType.connectionStateReconnecting) {
+            _emit(_state.copyWith(isReconnecting: true));
+          } else if (state == ConnectionStateType.connectionStateConnected) {
+            _emit(_state.copyWith(isReconnecting: false));
+          }
+        },
+      ),
+    );
+
+    await engine.enableVideo();
+    await engine.enableAudio();
+
+    _engine = engine;
+    _engineReady = true;
+    return engine;
+  }
+
+  void _syncParticipants() {
+    final localUid = _state.agoraUid;
+    if (localUid == null) return;
+
+    final list = <CallParticipant>[
+      CallParticipant(
+        agoraUid: localUid,
+        name: _state.userId ?? 'You',
+        isLocal: true,
+      ),
+      ..._remoteUids.map(
+        (uid) => CallParticipant(
+          agoraUid: uid,
+          name: 'Participant $uid',
+          isLocal: false,
+        ),
+      ),
+    ];
+    _emit(_state.copyWith(participants: list));
   }
 
   Future<void> startPreview({
@@ -43,20 +132,31 @@ class CallServiceImpl implements HMSUpdateListener, HMSPreviewListener {
     required String userId,
     required String role,
     required String token,
+    int? agoraUid,
   }) async {
-    await _ensureSdk();
+    final engine = await _ensureEngine();
+    final uid = agoraUid ?? agoraUidFromUserId(userId);
+
     _emit(
       _state.copyWith(
         roomId: roomId,
         userId: userId,
         role: role,
         authToken: token,
+        agoraUid: uid,
         clearError: true,
       ),
     );
-    await _hmsSdk.preview(
-      config: HMSConfig(authToken: token, userName: userId),
-    );
+
+    await engine.muteLocalAudioStream(_state.isMuted);
+    await engine.muteLocalVideoStream(_state.isVideoOff);
+
+    if (!_previewActive) {
+      await engine.startPreview();
+      _previewActive = true;
+    }
+
+    _emit(_state.copyWith(isPreviewReady: true));
   }
 
   Future<void> join({
@@ -64,25 +164,53 @@ class CallServiceImpl implements HMSUpdateListener, HMSPreviewListener {
     required String userId,
     required String role,
     required String token,
+    int? agoraUid,
   }) async {
-    await _ensureSdk();
+    final engine = await _ensureEngine();
+    final uid = agoraUid ?? _state.agoraUid ?? agoraUidFromUserId(userId);
+
     _emit(
       _state.copyWith(
         roomId: roomId,
         userId: userId,
         role: role,
         authToken: token,
+        agoraUid: uid,
         clearError: true,
       ),
     );
-    await _hmsSdk.join(
-      config: HMSConfig(authToken: token, userName: userId),
+
+    if (_inChannel) return;
+
+    await engine.joinChannel(
+      token: token,
+      channelId: roomId,
+      uid: uid,
+      options: const ChannelMediaOptions(
+        channelProfile: ChannelProfileType.channelProfileCommunication,
+        clientRoleType: ClientRoleType.clientRoleBroadcaster,
+        publishCameraTrack: true,
+        publishMicrophoneTrack: true,
+        autoSubscribeAudio: true,
+        autoSubscribeVideo: true,
+      ),
     );
   }
 
   Future<void> leave() async {
     _endTime ??= DateTime.now();
-    await _hmsSdk.leave();
+    final engine = _engine;
+    if (engine != null) {
+      if (_inChannel) {
+        await engine.leaveChannel();
+      }
+      if (_previewActive) {
+        await engine.stopPreview();
+        _previewActive = false;
+      }
+    }
+    _inChannel = false;
+    _remoteUids.clear();
     _emit(
       _state.copyWith(
         isConnected: false,
@@ -94,32 +222,21 @@ class CallServiceImpl implements HMSUpdateListener, HMSPreviewListener {
   }
 
   Future<void> toggleMute() async {
-    await _hmsSdk.toggleMicMuteState();
-    final local = await _hmsSdk.getLocalPeer();
-    if (local != null) {
-      final muted = await _hmsSdk.isAudioMute(peer: local);
-      _emit(_state.copyWith(isMuted: muted));
-    } else {
-      _emit(_state.copyWith(isMuted: !_state.isMuted));
-    }
+    final next = !_state.isMuted;
+    await _engine?.muteLocalAudioStream(next);
+    _emit(_state.copyWith(isMuted: next));
   }
 
   Future<void> toggleVideo() async {
-    await _hmsSdk.toggleCameraMuteState();
-    final local = await _hmsSdk.getLocalPeer();
-    if (local != null) {
-      final muted = await _hmsSdk.isVideoMute(peer: local);
-      _emit(_state.copyWith(isVideoOff: muted));
-    } else {
-      _emit(_state.copyWith(isVideoOff: !_state.isVideoOff));
-    }
+    final next = !_state.isVideoOff;
+    await _engine?.muteLocalVideoStream(next);
+    _emit(_state.copyWith(isVideoOff: next));
   }
 
   Future<void> switchCamera() async {
-    await _hmsSdk.switchCamera();
+    await _engine?.switchCamera();
   }
 
-  /// Persists [SessionLog] after the room has been left.
   Future<SessionLog?> persistSessionLog({
     required String memberId,
     required String trainerId,
@@ -148,129 +265,21 @@ class CallServiceImpl implements HMSUpdateListener, HMSPreviewListener {
     return log;
   }
 
-  List<CallParticipant> _participantsFromPeers(List<HMSPeer> peers) {
-    return peers.map((peer) {
-      HMSVideoTrack? video;
-      if (peer.videoTrack is HMSVideoTrack) {
-        video = peer.videoTrack as HMSVideoTrack;
+  Future<void> dispose() async {
+    final engine = _engine;
+    if (engine != null) {
+      if (_inChannel) {
+        await engine.leaveChannel();
       }
-      return CallParticipant(
-        peerId: peer.peerId,
-        name: peer.name,
-        isLocal: peer.isLocal,
-        videoTrack: video,
-      );
-    }).toList();
-  }
-
-  void _refreshPeers() async {
-    final peers = await _hmsSdk.getPeers();
-    if (peers == null) return;
-    _emit(_state.copyWith(participants: _participantsFromPeers(peers)));
-  }
-
-  // ——— HMSPreviewListener ———
-
-  @override
-  void onPreview({required HMSRoom room, required List<HMSTrack> localTracks}) {
-    HMSVideoTrack? preview;
-    for (final t in localTracks) {
-      if (t is HMSVideoTrack) {
-        preview = t;
-        break;
+      if (_previewActive) {
+        await engine.stopPreview();
       }
+      await engine.release();
     }
-    _emit(_state.copyWith(previewTrack: preview));
-  }
-
-  @override
-  void onHMSError({required HMSException error}) {
-    _emit(_state.copyWith(errorMessage: error.message));
-  }
-
-  @override
-  void onPeerUpdate({required HMSPeer peer, required HMSPeerUpdate update}) {
-    _refreshPeers();
-  }
-
-  @override
-  void onRoomUpdate({required HMSRoom room, required HMSRoomUpdate update}) {}
-
-  @override
-  void onAudioDeviceChanged({
-    HMSAudioDevice? currentAudioDevice,
-    List<HMSAudioDevice>? availableAudioDevice,
-  }) {}
-
-  // ——— HMSUpdateListener ———
-
-  @override
-  void onJoin({required HMSRoom room}) {
-    _startTime = DateTime.now();
-    _endTime = null;
-    _refreshPeers();
-    _emit(
-      _state.copyWith(
-        isConnected: true,
-        isReconnecting: false,
-        startTime: _startTime,
-        durationSec: 0,
-      ),
-    );
-  }
-
-  @override
-  void onTrackUpdate({
-    required HMSTrack track,
-    required HMSTrackUpdate trackUpdate,
-    required HMSPeer peer,
-  }) {
-    _refreshPeers();
-  }
-
-  @override
-  void onMessage({required HMSMessage message}) {}
-
-  @override
-  void onUpdateSpeakers({required List<HMSSpeaker> updateSpeakers}) {}
-
-  @override
-  void onReconnecting() {
-    _emit(_state.copyWith(isReconnecting: true));
-  }
-
-  @override
-  void onReconnected() {
-    _emit(_state.copyWith(isReconnecting: false));
-    _refreshPeers();
-  }
-
-  @override
-  void onRoleChangeRequest({required HMSRoleChangeRequest roleChangeRequest}) {}
-
-  @override
-  void onChangeTrackStateRequest({
-    required HMSTrackChangeRequest hmsTrackChangeRequest,
-  }) {}
-
-  @override
-  void onRemovedFromRoom({required HMSPeerRemovedFromPeer hmsPeerRemovedFromPeer}) {
-    leave();
-  }
-
-  @override
-  void onSessionStoreAvailable({HMSSessionStore? hmsSessionStore}) {}
-
-  @override
-  void onPeerListUpdate({
-    required List<HMSPeer> addedPeers,
-    required List<HMSPeer> removedPeers,
-  }) {
-    _refreshPeers();
-  }
-
-  void dispose() {
-    _hmsSdk.removeUpdateListener(listener: this);
-    _hmsSdk.removePreviewListener(listener: this);
+    _engine = null;
+    _engineReady = false;
+    _inChannel = false;
+    _previewActive = false;
+    _remoteUids.clear();
   }
 }

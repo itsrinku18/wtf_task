@@ -7,8 +7,21 @@ import '../services/call_service_impl.dart';
 import 'call_state.dart';
 import 'token_api.dart';
 
+/// Override in each app `main.dart` with your public Agora App ID.
+final agoraAppIdProvider = Provider<String>(
+  (ref) => throw UnimplementedError(
+    'Provide agoraAppIdProvider.overrideWithValue(kAgoraAppId) in main.dart',
+  ),
+);
+
 final callServiceImplProvider = Provider<CallServiceImpl>((ref) {
-  final service = CallServiceImpl();
+  final appId = ref.watch(agoraAppIdProvider);
+  if (appId.isEmpty) {
+    throw StateError(
+      'AGORA_APP_ID is empty. Set kAgoraAppId or --dart-define=AGORA_APP_ID=...',
+    );
+  }
+  final service = CallServiceImpl(appId: appId);
   ref.onDispose(service.dispose);
   return service;
 });
@@ -71,7 +84,7 @@ class CallNotifier extends Notifier<CallState> {
     required String role,
     String? baseUrl,
   }) async {
-    final res = await fetchHmsToken(
+    final res = await fetchAgoraToken(
       userId: userId,
       roomId: roomId,
       role: role,
@@ -81,6 +94,7 @@ class CallNotifier extends Notifier<CallState> {
       authToken: res.token,
       roomId: res.roomId,
       userId: res.userId,
+      agoraUid: res.uid,
       role: role,
     );
     return res.token;
@@ -97,6 +111,7 @@ class CallNotifier extends Notifier<CallState> {
       userId: userId,
       role: role,
       token: token,
+      agoraUid: state.agoraUid,
     );
   }
 
@@ -111,6 +126,7 @@ class CallNotifier extends Notifier<CallState> {
       userId: userId,
       role: role,
       token: token,
+      agoraUid: state.agoraUid,
     );
   }
 

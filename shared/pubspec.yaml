@@ -15,7 +15,7 @@ dependencies:
   go_router: ^13.2.0
   hive: ^2.2.3
   hive_flutter: ^1.1.0
-  hmssdk_flutter: ^1.10.3
+  agora_rtc_engine: ^6.5.0
   http: ^1.2.1
   json_annotation: ^4.8.1
   permission_handler: ^11.3.1
